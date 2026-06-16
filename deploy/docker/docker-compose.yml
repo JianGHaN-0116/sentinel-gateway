@@ -1,0 +1,169 @@
+# Sentinel Gateway — Docker Compose Production Deployment
+# ======================================================
+
+version: "3.9"
+
+services:
+  # ─── PostgreSQL — Configuration Database ───────────────────────────
+  postgresql:
+    image: postgres:16-alpine
+    container_name: sentinel-postgresql
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
+      POSTGRES_DB: sentinel_gateway
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./database/postgresql/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel_gateway"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── ClickHouse — High-Throughput Event Database ───────────────────
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    container_name: sentinel-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: sentinel
+      CLICKHOUSE_PASSWORD: ${SENTINEL_CH_PASSWORD:-sentinel}
+      CLICKHOUSE_DB: sentinel_events
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ch_data:/var/lib/clickhouse
+      - ch_logs:/var/log/clickhouse-server
+      - ./database/clickhouse/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    ports:
+      - "127.0.0.1:8123:8123"   # HTTP interface
+      - "127.0.0.1:9000:9000"   # Native interface
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user sentinel --password ${SENTINEL_CH_PASSWORD:-sentinel} --query 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── Redis — Cache Layer ──────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: sentinel-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── Management API — FastAPI Backend ─────────────────────────────
+  management-api:
+    build:
+      context: ./backend/management
+      dockerfile: Dockerfile
+    container_name: sentinel-management-api
+    restart: unless-stopped
+    environment:
+      SENTINEL_PG_HOST: postgresql
+      SENTINEL_PG_PORT: "5432"
+      SENTINEL_PG_USER: sentinel
+      SENTINEL_PG_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
+      SENTINEL_PG_DB: sentinel_gateway
+      SENTINEL_CH_HOST: clickhouse
+      SENTINEL_CH_PORT: "9000"
+      SENTINEL_CH_HTTP_PORT: "8123"
+      SENTINEL_CH_USER: sentinel
+      SENTINEL_CH_PASSWORD: ${SENTINEL_CH_PASSWORD:-sentinel}
+      SENTINEL_CH_DB: sentinel_events
+      SENTINEL_REDIS_URL: redis://redis:6379/0
+      SENTINEL_SECRET_KEY: ${SENTINEL_SECRET_KEY:-change-me-in-production}
+      SENTINEL_ENCRYPTION_KEY: ${SENTINEL_ENCRYPTION_KEY:-change-me-in-production}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./deploy/configs:/etc/sentinel:rw
+      - ./database/feature_library:/var/lib/sentinel/feature_library:ro
+    networks:
+      - sentinel-net
+
+  # ─── Data Plane — High-Performance Go Engine ──────────────────────
+  dataplane:
+    build:
+      context: ./backend/dataplane
+      dockerfile: Dockerfile
+    container_name: sentinel-dataplane
+    restart: unless-stopped
+    privileged: true  # Required for eBPF/AF_XDP
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_ADMIN
+      - SYS_RESOURCE
+    environment:
+      SENTINEL_CH_HOST: clickhouse
+      SENTINEL_CH_PORT: "9000"
+      SENTINEL_CH_USER: sentinel
+      SENTINEL_CH_PASSWORD: ${SENTINEL_CH_PASSWORD:-sentinel}
+      SENTINEL_CH_DB: sentinel_events
+      SENTINEL_PG_HOST: postgresql
+      SENTINEL_PG_PORT: "5432"
+      SENTINEL_PG_USER: sentinel
+      SENTINEL_PG_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
+      SENTINEL_PG_DB: sentinel_gateway
+    volumes:
+      - ./deploy/configs/dataplane.yaml:/etc/sentinel/dataplane.yaml:ro
+      - /sys/fs/bpf:/sys/fs/bpf
+      - /sys/kernel/debug:/sys/kernel/debug
+    network_mode: host  # Required for direct NIC access
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  # ─── Frontend — Vue3 Static Files via Nginx ───────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sentinel-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - management-api
+    networks:
+      - sentinel-net
+
+networks:
+  sentinel-net:
+    driver: bridge
+
+volumes:
+  pg_data:
+  ch_data:
+  ch_logs:
+  redis_data:

@@ -1,0 +1,56 @@
+# Sentinel Gateway Data Plane — 数据面引擎配置
+# ===============================================
+# 本文件由 docker-compose 环境变量覆盖，不需手动编辑。
+# 网卡、部署模式、捕获模式等由 Web 初始化向导配置后从 PostgreSQL 读取。
+# 此处仅保留默认性能调优参数。
+
+capture:
+  mode: "af_packet"        # 默认值，会被 Web 向导配置覆盖
+  num_queues: 8            # RSS queue count (match NIC queues)
+  batch_size: 256          # Packets per RX batch
+  mtu: 1500                # Maximum transmission unit
+  promiscuous: true       # Promiscuous mode
+  zero_copy: true          # AF_XDP zero-copy mode
+
+flow_table:
+  max_entries: 2000000     # Maximum concurrent flows
+  timeout_seconds: 300     # Idle flow timeout (5 minutes)
+  cleanup_interval: 30     # Cleanup interval in seconds
+  hash_size: 4194304       # Hash table bucket count (power of 2)
+
+classifier:
+  cache_size: 500000       # Classification result cache entries
+  enable_dns: true         # DNS-based classification
+  enable_sni: true         # TLS SNI-based classification
+  enable_ja3: true         # JA3/JA4 TLS fingerprinting
+  enable_l7_payload: true  # L7 payload signature matching
+  enable_quic: true        # QUIC protocol detection
+  max_payload_length: 4096 # Max payload bytes to inspect per flow
+  block_confidence_threshold: 85  # Min confidence score to allow blocking (0-100)
+  low_confidence_threshold: 40    # Below this = unknown app (0-100)
+  enable_local_calibration: true  # Enable admin-defined local calibration rules
+
+policy:
+  cache_refresh_interval: 30  # Seconds between policy reloads from PostgreSQL
+  max_rules: 50000            # Maximum active policy rules
+
+dlp:
+  enabled: true
+  max_payload_scan: 65536     # Max bytes to scan per flow (64KB)
+  concurrent_scanners: 4      # Parallel DLP scanning goroutines
+
+risk:
+  enabled: true
+  score_threshold: 30         # Minimum score to trigger alert
+  history_window_sec: 3600    # Historical behavior window (1 hour)
+
+output:
+  batch_size: 50000           # Records per ClickHouse batch write
+  flush_interval: "1s"        # Maximum time between batch flushes
+  buffer_size: 1000000        # Channel buffer capacity
+  workers: 4                  # Output writer goroutines
+
+performance:
+  cpu_bind: true              # Pin goroutines to specific CPUs
+  huge_pages: true            # Use huge pages for memory buffers
+  prealloc_mbuf: true         # Pre-allocate packet buffers

@@ -1,0 +1,15 @@
+{
+  "model": "FlowMiner",
+  "task": "vpn_binary_classification",
+  "num_classes": 2,
+  "max_nodes": 500,
+  "in_channels": 52,
+  "hidden_channels": 128,
+  "dropout": 0.3,
+  "gnn_layers": [
+    "GATConv",
+    "GraphSAGE",
+    "GraphSAGE"
+  ],
+  "pooling": "IntegratedDecisionPooling"
+}

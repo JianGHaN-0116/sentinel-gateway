@@ -1,0 +1,172 @@
+# Sentinel Gateway — Docker Compose
+# =================================
+# 启动方式: docker compose up -d
+# 首次启动后访问 http://localhost 进入初始化向导
+
+services:
+  # ─── PostgreSQL — 配置数据库 ─────────────────────────────────────
+  postgresql:
+    image: postgres:16-alpine
+    container_name: sentinel-postgresql
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
+      POSTGRES_DB: sentinel_gateway
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./database/postgresql/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel_gateway"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── ClickHouse — 高吞吐日志库 ────────────────────────────────────
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    container_name: sentinel-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: sentinel
+      CLICKHOUSE_PASSWORD: ${SENTINEL_CH_PASSWORD:-sentinel}
+      CLICKHOUSE_DB: sentinel_events
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ch_data:/var/lib/clickhouse
+      - ch_logs:/var/log/clickhouse-server
+      - ./database/clickhouse/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./database/clickhouse/002_vpn.sql:/docker-entrypoint-initdb.d/002_vpn.sql:ro
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user sentinel --password ${SENTINEL_CH_PASSWORD:-sentinel} --query 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── Redis — 缓存层 ──────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: sentinel-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── Management API — FastAPI 管理面 ──────────────────────────────
+  management-api:
+    build:
+      context: ./backend/management
+      dockerfile: Dockerfile
+    container_name: sentinel-management-api
+    restart: unless-stopped
+    environment:
+      SENTINEL_PG_HOST: postgresql
+      SENTINEL_PG_PORT: "5432"
+      SENTINEL_PG_USER: sentinel
+      SENTINEL_PG_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
+      SENTINEL_PG_DB: sentinel_gateway
+      SENTINEL_CH_HOST: clickhouse
+      SENTINEL_CH_PORT: "9000"
+      SENTINEL_CH_HTTP_PORT: "8123"
+      SENTINEL_CH_USER: sentinel
+      SENTINEL_CH_PASSWORD: ${SENTINEL_CH_PASSWORD:-sentinel}
+      SENTINEL_CH_DB: sentinel_events
+      SENTINEL_REDIS_URL: redis://redis:6379/0
+      SENTINEL_SECURITY__SECRET_KEY: ${SENTINEL_SECRET_KEY:-dev-secret-key-change-in-production}
+      SENTINEL_SECURITY__ENCRYPTION_KEY: ${SENTINEL_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./database/feature_library:/var/lib/sentinel/feature_library:ro
+      - ./deploy/configs:/etc/sentinel:rw
+      - /sys:/host/sys:ro
+    networks:
+      - sentinel-net
+
+  # ─── Frontend — Vue3 + Nginx ──────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sentinel-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - management-api
+    networks:
+      - sentinel-net
+
+  # ─── Data Plane — Go 高性能数据面 ─────────────────────────────────
+  dataplane:
+    build:
+      context: ./backend/dataplane
+      dockerfile: Dockerfile
+    container_name: sentinel-dataplane
+    restart: unless-stopped
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_ADMIN
+      - SYS_RESOURCE
+    environment:
+      SENTINEL_CH_HOST: localhost
+      SENTINEL_CH_PORT: "9000"
+      SENTINEL_CH_USER: sentinel
+      SENTINEL_CH_PASSWORD: ${SENTINEL_CH_PASSWORD:-sentinel}
+      SENTINEL_CH_DB: sentinel_events
+      SENTINEL_PG_HOST: localhost
+      SENTINEL_PG_PORT: "5432"
+      SENTINEL_PG_USER: sentinel
+      SENTINEL_PG_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
+      SENTINEL_PG_DB: sentinel_gateway
+    volumes:
+      - ./deploy/configs/dataplane.yaml:/etc/sentinel/dataplane.yaml:ro
+      - /sys/fs/bpf:/sys/fs/bpf
+      - /sys/kernel/debug:/sys/kernel/debug
+    network_mode: host
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+networks:
+  sentinel-net:
+    driver: bridge
+
+volumes:
+  pg_data:
+  ch_data:
+  ch_logs:
+  redis_data:

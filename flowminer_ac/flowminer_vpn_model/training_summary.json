@@ -1,0 +1,16 @@
+{
+  "best_epoch": 1,
+  "best_val_f1": 1.0,
+  "test_metrics": {
+    "loss": 0.33165889978408813,
+    "acc": 0.8,
+    "f1": 0.7809523809523808,
+    "auc": 1.0
+  },
+  "train_params": {
+    "batch_size": 16,
+    "lr": 0.001,
+    "epochs": 500,
+    "early_stop_epoch": 51
+  }
+}

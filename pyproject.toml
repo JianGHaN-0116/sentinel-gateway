@@ -1,0 +1,10 @@
+# 基于零信任与 DLP 的智能上网行为安全管理系统
+# Zero Trust & DLP Intelligent Network Behavior Security Management System
+
+[project]
+name = "sentinel-gateway"
+version = "1.0.0"
+description = "面向 10Gbps 高速网络的应用识别、数据防泄漏与 AI 辅助安全治理平台"
+
+[team]
+organization = "网络安全实验室"
