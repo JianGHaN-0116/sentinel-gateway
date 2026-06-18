@@ -64,6 +64,33 @@
         layout="total,prev,pager,next,sizes" @change="loadPolicies" style="margin-top:16px;justify-content:flex-end" />
     </el-card>
 
+    <!-- Create / Edit Policy Set Dialog -->
+    <el-dialog v-model="showSetDialog" title="新建策略集" width="500px" destroy-on-close>
+      <el-form :model="setForm" label-width="80px">
+        <el-form-item label="名称" required>
+          <el-input v-model="setForm.name" placeholder="如：默认策略集" />
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="setForm.description" type="textarea" :rows="2" placeholder="策略集说明（可选）" />
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-input-number v-model="setForm.priority" :min="1" :max="9999" />
+        </el-form-item>
+        <el-form-item label="模式">
+          <el-select v-model="setForm.mode">
+            <el-option label="宽松 (permissive)" value="permissive" />
+            <el-option label="均衡 (balanced)" value="balanced" />
+            <el-option label="严格 (strict)" value="strict" />
+            <el-option label="仅审计 (audit_only)" value="audit_only" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showSetDialog = false">取消</el-button>
+        <el-button type="primary" @click="savePolicySet" :loading="savingSet">创建</el-button>
+      </template>
+    </el-dialog>
+
     <!-- Create / Edit Dialog -->
     <el-dialog v-model="showDialog" :title="editing ? '编辑策略' : '新建策略'" width="700px" destroy-on-close>
       <el-form :model="form" label-width="110px">
@@ -97,9 +124,12 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="策略集">
-              <el-select v-model="form.policy_set_id" placeholder="选择策略集">
-                <el-option v-for="s in policySets" :key="s.id" :label="s.name" :value="s.id" />
-              </el-select>
+              <div style="display:flex;gap:8px;">
+                <el-select v-model="form.policy_set_id" placeholder="选择策略集" style="flex:1">
+                  <el-option v-for="s in policySets" :key="s.id" :label="s.name" :value="s.id" />
+                </el-select>
+                <el-button size="small" @click="openCreateSet">新建</el-button>
+              </div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -217,6 +247,10 @@ const form = reactive({
   min_risk: 0, max_risk: 100,
 })
 
+const showSetDialog = ref(false)
+const savingSet = ref(false)
+const setForm = reactive({ name: '', description: '', priority: 100, mode: 'balanced' })
+
 function actionType(a: string): 'success' | 'danger' | 'warning' | 'info' {
   return ({ allow: 'success', block: 'danger', rate_limit: 'warning', alert: 'warning', audit_only: 'info', quarantine: 'danger' } as Record<string, 'success' | 'danger' | 'warning' | 'info'>)[a] || 'info'
 }
@@ -251,6 +285,29 @@ function openCreate() {
   showDialog.value = true
 }
 
+function openCreateSet() {
+  Object.assign(setForm, { name: '', description: '', priority: 100, mode: 'balanced' })
+  showSetDialog.value = true
+}
+
+async function savePolicySet() {
+  if (!setForm.name.trim()) { ElMessage.warning('请输入策略集名称'); return }
+  savingSet.value = true
+  try {
+    const res = await api.createPolicySet({
+      name: setForm.name, description: setForm.description,
+      priority: setForm.priority, mode: setForm.mode,
+    })
+    ElMessage.success('策略集已创建')
+    showSetDialog.value = false
+    // Refresh policy sets and select the new one
+    const sRes = await api.getPolicySets({ page: 1, page_size: 100 })
+    policySets.value = sRes.data.items
+    form.policy_set_id = res.data.id
+  } catch { /* handled */ }
+  finally { savingSet.value = false }
+}
+
 function openEdit(row: any) {
   editing.value = true
   const tr = row.time_range || {}
@@ -268,6 +325,10 @@ function openEdit(row: any) {
 }
 
 async function savePolicy() {
+  if (!form.policy_set_id || form.policy_set_id === 0) {
+    ElMessage.warning('请先创建或选择一个策略集')
+    return
+  }
   saving.value = true
   try {
     const payload = {
