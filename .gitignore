@@ -58,3 +58,18 @@ tor_captures/
 # Large binary model files
 *.pth
 *.npz
+
+# Plan / design notes (not for release)
+plan.md
+featureplan.md
+vpnplan.md
+
+# Deploy archives
+*.tar.gz
+*.zip
+
+# Backup files
+*.bak
+
+# Go module cache (committed accidentally)
+backend/dataplane/.gomodcache/
