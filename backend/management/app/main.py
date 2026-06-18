@@ -30,12 +30,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         import logging
         logging.getLogger(__name__).warning("VPN detection scheduler failed to start")
 
+    # Start Tor detection background scheduler
+    try:
+        from app.services.tor.scheduler import start_scheduler as start_tor_scheduler
+        start_tor_scheduler()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("Tor detection scheduler failed to start")
+
     yield
 
     # Shutdown: stop scheduler, clean up connections
     try:
         from app.services.vpn.scheduler import stop_scheduler
         stop_scheduler()
+    except Exception:
+        pass
+    try:
+        from app.services.tor.scheduler import stop_scheduler as stop_tor_scheduler
+        stop_tor_scheduler()
     except Exception:
         pass
     engine = await get_pg_async_engine()
@@ -96,6 +109,7 @@ def create_app() -> FastAPI:
     from app.api.devices.router import router as devices_router
     from app.api.identification.router import router as identification_router
     from app.api.vpn.router import router as vpn_router
+    from app.api.tor.router import router as tor_router
     from app.api.reports.router import router as reports_router
 
     app.include_router(setup_router, prefix="/api/setup", tags=["Setup"])
@@ -111,6 +125,7 @@ def create_app() -> FastAPI:
     app.include_router(devices_router, prefix="/api/devices", tags=["Devices"])
     app.include_router(identification_router, prefix="/api/identification", tags=["App Identification"])
     app.include_router(vpn_router, prefix="/api/vpn", tags=["VPN Detection"])
+    app.include_router(tor_router, prefix="/api/tor", tags=["Tor Detection"])
     app.include_router(reports_router, prefix="/api/reports", tags=["Reports"])
 
     # Serve Vue3 SPA static files — after all API routes

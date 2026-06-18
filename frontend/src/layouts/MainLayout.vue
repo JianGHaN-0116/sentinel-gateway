@@ -35,6 +35,10 @@
             <el-icon><Connection /></el-icon>
             <span>VPN/代理识别</span>
           </el-menu-item>
+          <el-menu-item index="/tor">
+            <el-icon><Hide /></el-icon>
+            <span>Tor 流量检测</span>
+          </el-menu-item>
           <el-menu-item index="/policies">
             <el-icon><Lock /></el-icon>
             <span>策略管理</span>
@@ -177,6 +181,8 @@ const pageTitle = computed(() => {
     '/assets/devices': '资产设备',
     '/users': '用户管理',
     '/applications': '应用识别',
+    '/vpn': 'VPN/代理识别',
+    '/tor': 'Tor 流量检测',
     '/policies': '策略管理',
     '/dlp': 'DLP 数据防泄漏',
     '/events': '事件日志',

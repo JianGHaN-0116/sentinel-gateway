@@ -37,26 +37,28 @@ import (
 
 // PcapEngine reads packets from a pcap file and feeds them to the pipeline.
 type PcapEngine struct {
-	cfg       config.CaptureConfig
-	processFn ProcessFunc
-	path      string
-	loop      bool
-	speed     float64 // speed multiplier (1.0 = original timing)
-	stats     CaptureStats
-	statsMu   sync.RWMutex
-	running   atomic.Bool
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	cfg           config.CaptureConfig
+	processFn     ProcessFunc
+	rawPacketHook func(data []byte, ts time.Time)
+	path          string
+	loop          bool
+	speed         float64 // speed multiplier (1.0 = original timing)
+	stats         CaptureStats
+	statsMu       sync.RWMutex
+	running       atomic.Bool
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 // newPcapEngine creates a new PCAP replay engine.
-func newPcapEngine(cfg config.CaptureConfig, processFn ProcessFunc) (*PcapEngine, error) {
+func newPcapEngine(cfg config.CaptureConfig, processFn ProcessFunc, rawPacketHook func(data []byte, ts time.Time)) (*PcapEngine, error) {
 	return &PcapEngine{
-		cfg:       cfg,
-		processFn: processFn,
-		path:      cfg.PcapPath,
-		loop:      cfg.PcapLoop,
-		speed:     cfg.PcapSpeed,
+		cfg:           cfg,
+		processFn:     processFn,
+		rawPacketHook: rawPacketHook,
+		path:          cfg.PcapPath,
+		loop:          cfg.PcapLoop,
+		speed:         cfg.PcapSpeed,
 	}, nil
 }
 
@@ -217,6 +219,12 @@ func (e *PcapEngine) processFile(ctx context.Context) error {
 			continue
 		}
 		pkt.TotalLen = origLen
+
+		// Feed raw packet to hook (Tor detection pcap writer).
+		if e.rawPacketHook != nil {
+			ts := time.Unix(int64(tsSec), int64(tsUsec)*1000)
+			e.rawPacketHook(pktData, ts)
+		}
 
 		_ = e.processFn(pkt)
 

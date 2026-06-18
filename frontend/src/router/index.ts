@@ -44,6 +44,11 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/pages/vpn/VPNSessionsPage.vue'),
       },
       {
+        path: 'tor',
+        name: 'Tor',
+        component: () => import('@/pages/tor/TorDetectionPage.vue'),
+      },
+      {
         path: 'policies',
         name: 'Policies',
         component: () => import('@/pages/policies/PoliciesPage.vue'),

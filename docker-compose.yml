@@ -41,6 +41,7 @@ services:
       - ch_logs:/var/log/clickhouse-server
       - ./database/clickhouse/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
       - ./database/clickhouse/002_vpn.sql:/docker-entrypoint-initdb.d/002_vpn.sql:ro
+      - ./database/clickhouse/003_tor.sql:/docker-entrypoint-initdb.d/003_tor.sql:ro
     ports:
       - "127.0.0.1:8123:8123"
       - "127.0.0.1:9000:9000"
@@ -108,6 +109,7 @@ services:
     volumes:
       - ./database/feature_library:/var/lib/sentinel/feature_library:ro
       - ./deploy/configs:/etc/sentinel:rw
+      - ./tor_captures:/var/lib/sentinel/tor_captures
       - /sys:/host/sys:ro
     networks:
       - sentinel-net
@@ -152,6 +154,7 @@ services:
       SENTINEL_PG_DB: sentinel_gateway
     volumes:
       - ./deploy/configs/dataplane.yaml:/etc/sentinel/dataplane.yaml:ro
+      - ./tor_captures:/var/lib/sentinel/tor_captures
       - /sys/fs/bpf:/sys/fs/bpf
       - /sys/kernel/debug:/sys/kernel/debug
     network_mode: host

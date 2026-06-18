@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -19,6 +20,12 @@ type Engine struct {
 	cfg       config.CaptureConfig
 	processFn ProcessFunc
 	modeImpl  captureImpl
+
+	// RawPacketHook is an optional callback that receives every captured
+	// Ethernet frame (raw bytes) before parsing. It is called from the
+	// capture hot path and must be fast and non-blocking.
+	// Used by the Tor detection pcap writer.
+	RawPacketHook func(data []byte, ts time.Time)
 
 	running atomic.Bool
 }
@@ -98,28 +105,28 @@ func (e *Engine) Start(ctx context.Context) error {
 
 	switch e.cfg.Mode {
 	case "af_xdp":
-		impl, err = newAFXDPEngine(e.cfg, e.processFn)
+		impl, err = newAFXDPEngine(e.cfg, e.processFn, e.RawPacketHook)
 		if err != nil {
 			return fmt.Errorf("af_xdp init: %w", err)
 		}
 		log.Info().Msg("AF_XDP capture engine initialized")
 
 	case "af_packet":
-		impl, err = newAFPacketEngine(e.cfg, e.processFn)
+		impl, err = newAFPacketEngine(e.cfg, e.processFn, e.RawPacketHook)
 		if err != nil {
 			return fmt.Errorf("af_packet init: %w", err)
 		}
 		log.Info().Msg("AF_PACKET capture engine initialized")
 
 	case "pcap":
-		impl, err = newPcapEngine(e.cfg, e.processFn)
+		impl, err = newPcapEngine(e.cfg, e.processFn, e.RawPacketHook)
 		if err != nil {
 			return fmt.Errorf("pcap init: %w", err)
 		}
 		log.Info().Msg("PCAP capture engine initialized")
 
 	case "dpdk":
-		impl, err = newDPDKEngine(e.cfg, e.processFn)
+		impl, err = newDPDKEngine(e.cfg, e.processFn, e.RawPacketHook)
 		if err != nil {
 			return fmt.Errorf("dpdk init: %w", err)
 		}

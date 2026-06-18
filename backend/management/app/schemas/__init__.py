@@ -909,3 +909,25 @@ class VPNDetectResponse(BaseModel):
     vpn_count: int
     nonvpn_count: int
     errors: int
+
+
+# ─── Tor Detection Schemas ──────────────────────────────────────────
+
+class TorStatsResponse(BaseModel):
+    total_pcaps_today: int = 0
+    total_sessions_today: int = 0
+    tor_detected_today: int = 0
+    tor_rate: float = 0.0
+
+
+class TorDetectRequest(BaseModel):
+    pass  # No params needed — scans configured pcap directory
+
+
+class TorDetectResponse(BaseModel):
+    pcap_path: str = ""
+    total_sessions: int = 0
+    tor_sessions: int = 0
+    normal_sessions: int = 0
+    elapsed_ms: float = 0.0
+    error: Optional[str] = None

@@ -47,3 +47,14 @@ logs/
 # Build artifacts
 capture/*.o
 sentinel-dataplane
+
+# Go build cache
+.gocache/
+.go/
+
+# Tor captures (binary pcap files, too large)
+tor_captures/
+
+# Large binary model files
+*.pth
+*.npz

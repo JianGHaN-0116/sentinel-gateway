@@ -43,6 +43,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -64,7 +65,7 @@ type DPDKEngine struct {
 
 // newDPDKEngine creates a new DPDK capture engine.
 // Returns an error if DPDK prerequisites are not met.
-func newDPDKEngine(cfg config.CaptureConfig, processFn ProcessFunc) (*DPDKEngine, error) {
+func newDPDKEngine(cfg config.CaptureConfig, processFn ProcessFunc, rawPacketHook func(data []byte, ts time.Time)) (*DPDKEngine, error) {
 	e := &DPDKEngine{
 		cfg:       cfg,
 		processFn: processFn,

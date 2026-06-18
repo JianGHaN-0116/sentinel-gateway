@@ -36,6 +36,7 @@ import (
 	"github.com/sentinel-gateway/dataplane/pgdb"
 	"github.com/sentinel-gateway/dataplane/policy"
 	"github.com/sentinel-gateway/dataplane/risk"
+	"github.com/sentinel-gateway/dataplane/tor"
 )
 
 var (
@@ -117,6 +118,21 @@ func main() {
 		go periodicDeviceDiscovery(ctx, flowTable, dbLoader)
 	}
 
+	// ─── Tor Detection PCAP Writer ───────────────────────────────────
+	var torWriter *tor.PcapWriter
+	if cfg.Tor.Enabled {
+		torWriter = tor.NewPcapWriter(tor.PcapWriterConfig{
+			OutputDir:         cfg.Tor.OutputDir,
+			MaxPacketsPerFile: cfg.Tor.MaxPacketsPerFile,
+		})
+		if err := torWriter.Start(); err != nil {
+			log.Error().Err(err).Msg("failed to start tor pcap writer")
+		} else {
+			defer torWriter.Stop()
+			log.Info().Msg("tor pcap writer started (detection runs in management API)")
+		}
+	}
+
 	// ─── Build Processing Pipeline ────────────────────────────────
 
 	pipeline := engine.NewPipeline(engine.PipelineConfig{
@@ -176,6 +192,11 @@ func main() {
 		if err != nil {
 			log.Warn().Err(err).Msg("capture engine creation failed — will retry")
 			return false
+		}
+
+		// Register Tor pcap writer as the raw packet hook.
+		if torWriter != nil {
+			engine.RawPacketHook = torWriter.WritePacket
 		}
 
 		if err := engine.Start(ctx); err != nil {

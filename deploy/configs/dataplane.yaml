@@ -54,3 +54,8 @@ performance:
   cpu_bind: true              # Pin goroutines to specific CPUs
   huge_pages: true            # Use huge pages for memory buffers
   prealloc_mbuf: true         # Pre-allocate packet buffers
+
+tor:
+  enabled: true
+  output_dir: "/var/lib/sentinel/tor_captures"
+  max_packets_per_file: 5000

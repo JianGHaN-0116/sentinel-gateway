@@ -173,6 +173,12 @@ export const api = {
   getVPNRemoteIPProfile: (ip: string) => apiClient.get(`/vpn/remote-ip/${ip}/profile`),
   triggerVPNDetection: (data: any) => apiClient.post('/vpn/detect', data),
   getVPNExplain: (traceId: string) => apiClient.get(`/vpn/explain/${traceId}`),
+
+  // Tor Detection
+  getTorStats: () => apiClient.get('/tor/stats'),
+  getTorSessions: (params: any) => apiClient.get('/tor/sessions', { params }),
+  triggerTorDetection: () => apiClient.post('/tor/detect', {}),
+
   // Reports
   getDailyReport: () => apiClient.get('/reports/daily'),
   getWeeklyReport: () => apiClient.get('/reports/weekly'),

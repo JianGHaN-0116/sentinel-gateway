@@ -24,6 +24,7 @@ type Config struct {
 	PostgreSQL     PostgreSQLConfig `mapstructure:"postgresql"`
 	Management     ManagementConfig `mapstructure:"management"`
 	Performance    PerformanceConfig `mapstructure:"performance"`
+	Tor            TorConfig        `mapstructure:"tor"`
 }
 
 // CaptureConfig configures the packet capture engine.
@@ -122,6 +123,13 @@ type PerformanceConfig struct {
 	CPUBind      bool `mapstructure:"cpu_bind"`      // Pin goroutines to CPUs
 	HugePages    bool `mapstructure:"huge_pages"`    // Use huge pages
 	PreallocMbuf bool `mapstructure:"prealloc_mbuf"` // Pre-allocate memory buffers
+}
+
+// TorConfig configures Tor traffic detection.
+type TorConfig struct {
+	Enabled           bool   `mapstructure:"enabled"`              // Enable Tor detection pcap capture
+	OutputDir         string `mapstructure:"output_dir"`           // Directory for pcap files
+	MaxPacketsPerFile int    `mapstructure:"max_packets_per_file"` // Packets per pcap file (default 5000)
 }
 
 // Load reads configuration from a YAML file and environment variables.
@@ -228,6 +236,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("performance.cpu_bind", true)
 	v.SetDefault("performance.huge_pages", true)
 	v.SetDefault("performance.prealloc_mbuf", true)
+	v.SetDefault("tor.enabled", false)
+	v.SetDefault("tor.output_dir", "/var/lib/sentinel/tor_captures")
+	v.SetDefault("tor.max_packets_per_file", 5000)
 }
 
 // Validate checks the configuration for errors.

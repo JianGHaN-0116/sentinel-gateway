@@ -34,6 +34,25 @@
       </el-col>
     </el-row>
 
+    <!-- Tor detection banner -->
+    <el-row :gutter="16" class="tor-banner-row" v-if="torStats.tor_detected_today > 0" style="margin-bottom: 12px;">
+      <el-col :span="24">
+        <el-card shadow="hover" class="tor-banner-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div>
+              <el-icon :size="20"><Hide /></el-icon>
+              <span style="margin-left:8px;font-weight:bold;">Tor 流量检测</span>
+              <el-tag type="danger" size="small" style="margin-left:12px;">{{ torStats.tor_detected_today }} 个 Tor 会话</el-tag>
+              <span style="margin-left:8px;color:#909399;font-size:13px;">
+                今日共 {{ torStats.total_sessions_today }} 个会话 | 检出率 {{ torStats.tor_rate }}%
+              </span>
+            </div>
+            <el-button type="primary" size="small" @click="$router.push('/tor')">查看详情</el-button>
+          </div>
+        </el-card>
+      </el-col>
+    </el-row>
+
     <!-- Charts row -->
     <el-row :gutter="16" class="charts-row">
       <el-col :span="12">
@@ -166,6 +185,7 @@ const trafficTrend = ref<any[]>([])
 const policyHitTrend = ref<any[]>([])
 const deviceAppMapping = ref<any[]>([])
 const vpnStats = ref<any>({})
+const torStats = ref<any>({})
 const trafficWindow = ref('24h')
 
 let metricsTimer: number | null = null
@@ -300,18 +320,20 @@ async function fetchMetrics() {
 
 async function fetchFullData() {
   try {
-    const [aRes, uRes, pRes, dRes, vRes] = await Promise.all([
+    const [aRes, uRes, pRes, dRes, vRes, tRes] = await Promise.all([
       api.getAppRanking(20),
       api.getUserRiskRanking(20),
       api.getPolicyHitTrend(24),
       api.getDeviceAppMapping(5),
       api.getVPNStats(),
+      api.getTorStats(),
     ])
     appRanking.value = aRes.data
     userRiskRanking.value = uRes.data
     policyHitTrend.value = pRes.data
     deviceAppMapping.value = dRes.data
     vpnStats.value = vRes.data
+    torStats.value = tRes.data
   } catch { /* ignore */ }
   fetchTrafficTrend()
 }

@@ -402,24 +402,25 @@ func (h *afXDPHandle) Close() {
 
 // AFXDPEngine implements AF_XDP capture.
 type AFXDPEngine struct {
-	cfg       config.CaptureConfig
-	processFn ProcessFunc
-	iface     *net.Interface
-	ifindex   int
-	coll      *ebpf.Collection
-	xdpLink   link.Link
-	handles   []*afXDPHandle
-	xsksMap   *ebpf.Map
-	umem      *xskUMEM
-	stats     CaptureStats
-	statsMu   sync.RWMutex
-	running   atomic.Bool
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	cfg           config.CaptureConfig
+	processFn     ProcessFunc
+	rawPacketHook func(data []byte, ts time.Time)
+	iface         *net.Interface
+	ifindex       int
+	coll          *ebpf.Collection
+	xdpLink       link.Link
+	handles       []*afXDPHandle
+	xsksMap       *ebpf.Map
+	umem          *xskUMEM
+	stats         CaptureStats
+	statsMu       sync.RWMutex
+	running       atomic.Bool
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 // newAFXDPEngine creates a new AF_XDP engine.
-func newAFXDPEngine(cfg config.CaptureConfig, processFn ProcessFunc) (*AFXDPEngine, error) {
+func newAFXDPEngine(cfg config.CaptureConfig, processFn ProcessFunc, rawPacketHook func(data []byte, ts time.Time)) (*AFXDPEngine, error) {
 	ifaceName := cfg.MirrorInterface
 	if ifaceName == "" {
 		ifaceName = cfg.LANInterface
@@ -433,10 +434,11 @@ func newAFXDPEngine(cfg config.CaptureConfig, processFn ProcessFunc) (*AFXDPEngi
 	}
 
 	return &AFXDPEngine{
-		cfg:       cfg,
-		processFn: processFn,
-		iface:     iface,
-		ifindex:   iface.Index,
+		cfg:           cfg,
+		processFn:     processFn,
+		rawPacketHook: rawPacketHook,
+		iface:         iface,
+		ifindex:       iface.Index,
 	}, nil
 }
 
@@ -574,6 +576,12 @@ func (e *AFXDPEngine) pollWorker(ctx context.Context, h *afXDPHandle, queueID in
 			pkt := parsePacket(data)
 			if pkt != nil {
 				pkt.TotalLen = desc.Len
+
+				// Feed raw packet to hook (Tor detection pcap writer).
+				if e.rawPacketHook != nil {
+					e.rawPacketHook(data, time.Now())
+				}
+
 				_ = e.processFn(pkt)
 
 				e.statsMu.Lock()

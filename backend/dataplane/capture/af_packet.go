@@ -48,20 +48,21 @@ type afPacketHandle struct {
 
 // AFPacketEngine implements AF_PACKET capture mode.
 type AFPacketEngine struct {
-	cfg       config.CaptureConfig
-	processFn ProcessFunc
-	iface     *net.Interface
-	ifindex   int
-	handle    *afPacketHandle
-	stats     CaptureStats
-	statsMu   sync.RWMutex
-	running   atomic.Bool
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	cfg           config.CaptureConfig
+	processFn     ProcessFunc
+	rawPacketHook func(data []byte, ts time.Time)
+	iface         *net.Interface
+	ifindex       int
+	handle        *afPacketHandle
+	stats         CaptureStats
+	statsMu       sync.RWMutex
+	running       atomic.Bool
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 // newAFPacketEngine creates a new AF_PACKET capture engine.
-func newAFPacketEngine(cfg config.CaptureConfig, processFn ProcessFunc) (*AFPacketEngine, error) {
+func newAFPacketEngine(cfg config.CaptureConfig, processFn ProcessFunc, rawPacketHook func(data []byte, ts time.Time)) (*AFPacketEngine, error) {
 	ifaceName := cfg.MirrorInterface
 	if ifaceName == "" {
 		ifaceName = cfg.LANInterface
@@ -76,10 +77,11 @@ func newAFPacketEngine(cfg config.CaptureConfig, processFn ProcessFunc) (*AFPack
 	}
 
 	return &AFPacketEngine{
-		cfg:       cfg,
-		processFn: processFn,
-		iface:     iface,
-		ifindex:   iface.Index,
+		cfg:           cfg,
+		processFn:     processFn,
+		rawPacketHook: rawPacketHook,
+		iface:         iface,
+		ifindex:       iface.Index,
 	}, nil
 }
 
@@ -196,6 +198,11 @@ func (e *AFPacketEngine) reader(ctx context.Context) {
 			continue
 		}
 		pkt.TotalLen = uint32(n)
+
+		// Feed raw packet to hook (Tor detection pcap writer).
+		if e.rawPacketHook != nil {
+			e.rawPacketHook(buf[:n], time.Now())
+		}
 
 		// Send to pipeline.
 		_ = e.processFn(pkt)

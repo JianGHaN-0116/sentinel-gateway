@@ -1,0 +1,204 @@
+"""
+Tor 检测后台调度器 — DF 1D-CNN 版本
+
+在 management app 启动时自动注册，定期扫描 pcap 输出目录，
+对每个新的 pcap 文件触发 Tor 检测，结果写入 ClickHouse。
+
+去重策略：从 ClickHouse tor_detection_event 查询已处理的 pcap 路径，
+避免使用本地状态文件（4 worker 进程并发写同一个文件会导致重复/遗漏）。
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import warnings
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+# 调度间隔 (秒) — 每 15 秒扫描一次新 pcap 文件
+SCAN_INTERVAL = 15
+
+_scheduler_task: Optional[asyncio.Task] = None
+
+
+def _get_processed_pcaps() -> set:
+    """从 ClickHouse 查询已经检测过的 pcap 文件路径。"""
+    try:
+        from clickhouse_driver import Client as CHClient
+        from app.core.settings import get_settings
+
+        ch_settings = get_settings().clickhouse
+        ch_client = CHClient(
+            host=ch_settings.host,
+            port=ch_settings.port,
+            user=ch_settings.user,
+            password=ch_settings.password.get_secret_value(),
+            database=ch_settings.database,
+        )
+        rows = ch_client.execute(
+            "SELECT DISTINCT pcap_path FROM tor_detection_event"
+            " WHERE event_time >= now() - INTERVAL 2 DAY"
+        )
+        return {row[0] for row in rows}
+    except Exception:
+        # ClickHouse 不可用时返回空集，后续重试
+        return set()
+
+
+async def _run_loop():
+    """后台循环：每 SCAN_INTERVAL 秒扫描一次 pcap 目录。"""
+    import asyncio as _asyncio
+    import random
+
+    warnings.filterwarnings("ignore", category=UserWarning, module="torch")
+
+    from app.core.settings import get_settings
+    settings = get_settings()
+    pcap_dir = getattr(settings, "tor_pcap_dir", "/var/lib/sentinel/tor_captures")
+
+    # 随机延迟避免 4 worker 同时启动
+    await _asyncio.sleep(15 + random.uniform(0, 5))
+    print(f"[TOR] Scheduler loop started, scanning: {pcap_dir}", flush=True)
+
+    if not os.path.isdir(pcap_dir):
+        logger.warning("Tor pcap directory does not exist: %s — scheduler idle", pcap_dir)
+
+    while True:
+        try:
+            if not os.path.isdir(pcap_dir):
+                await asyncio.sleep(SCAN_INTERVAL)
+                continue
+
+            # 扫描目录
+            all_pcap_files = set()
+            for fname in os.listdir(pcap_dir):
+                if fname.endswith((".pcap", ".pcapng")):
+                    all_pcap_files.add(os.path.join(pcap_dir, fname))
+
+            if not all_pcap_files:
+                await asyncio.sleep(SCAN_INTERVAL)
+                continue
+
+            # ClickHouse 去重
+            processed = _get_processed_pcaps()
+            new_files = sorted(all_pcap_files - processed)
+
+            if new_files:
+                print(f"[TOR] Found {len(new_files)} new pcap file(s)", flush=True)
+
+                for pcap_path in new_files:
+                    try:
+                        result = await _asyncio.to_thread(_detect_and_store, pcap_path)
+                        if result:
+                            print(
+                                f"[TOR] Detection done: {os.path.basename(pcap_path)} "
+                                f"sessions={result.get('total_sessions', 0)} "
+                                f"tor={result.get('tor_sessions', 0)} "
+                                f"normal={result.get('normal_sessions', 0)} "
+                                f"elapsed={result.get('elapsed_ms', 0):.0f}ms",
+                                flush=True,
+                            )
+                    except Exception:
+                        logger.exception("Tor detection failed for %s", pcap_path)
+
+            # 清理旧 pcap 文件（保留最近 200 个）
+            _cleanup_old_pcaps(pcap_dir, keep=200)
+
+        except Exception:
+            logger.exception("Tor scheduler loop error")
+
+        await asyncio.sleep(SCAN_INTERVAL)
+
+
+def _detect_and_store(pcap_path: str) -> Optional[dict]:
+    """对单个 pcap 文件运行检测并将结果写入 ClickHouse。"""
+    from app.services.tor.detector import get_detector
+
+    detector = get_detector()
+    result = detector.run(pcap_path)
+    _store_results(pcap_path, result)
+    return result
+
+
+def _store_results(pcap_path: str, result: dict) -> None:
+    """将检测结果批量写入 ClickHouse tor_detection_event 表。"""
+    try:
+        from datetime import datetime
+        from clickhouse_driver import Client as CHClient
+        from app.core.settings import get_settings
+
+        ch_settings = get_settings().clickhouse
+        ch_client = CHClient(
+            host=ch_settings.host,
+            port=ch_settings.port,
+            user=ch_settings.user,
+            password=ch_settings.password.get_secret_value(),
+            database=ch_settings.database,
+        )
+
+        event_time = datetime.utcnow()
+        rows = []
+        for r in result.get("results", []):
+            rows.append((
+                event_time,
+                pcap_path,
+                int(r["sample_index"]),
+                int(r["prediction"]),
+                str(r["label"]),
+                str(r.get("src_ip", "")),
+                str(r.get("dst_ip", "")),
+                int(r.get("src_port", 0)),
+                int(r.get("dst_port", 0)),
+                str(r.get("protocol", "")),
+                str(r.get("src_mac", "")),
+                str(r.get("dst_mac", "")),
+            ))
+
+        if rows:
+            ch_client.execute(
+                "INSERT INTO tor_detection_event "
+                "(event_time, pcap_path, session_index, prediction, label,"
+                " src_ip, dst_ip, src_port, dst_port, protocol, src_mac, dst_mac) "
+                "VALUES",
+                rows,
+            )
+            logger.debug("Stored %d tor detection results to ClickHouse", len(rows))
+    except Exception:
+        logger.exception("Failed to store tor detection results to ClickHouse")
+
+
+def _cleanup_old_pcaps(pcap_dir: str, keep: int = 200) -> None:
+    """清理旧的 pcap 文件，保留最近 N 个。"""
+    try:
+        pcap_files = sorted(
+            [f for f in os.listdir(pcap_dir) if f.endswith((".pcap", ".pcapng"))],
+            key=lambda f: os.path.getmtime(os.path.join(pcap_dir, f)),
+        )
+        to_remove = pcap_files[:-keep] if len(pcap_files) > keep else []
+        for f in to_remove:
+            os.remove(os.path.join(pcap_dir, f))
+        if to_remove:
+            logger.info("Cleaned up %d old pcap file(s)", len(to_remove))
+    except Exception:
+        logger.exception("Failed to clean up old pcap files")
+
+
+def start_scheduler():
+    """启动后台 Tor 检测调度器。在 FastAPI startup 中调用。"""
+    global _scheduler_task
+    if _scheduler_task is not None and not _scheduler_task.done():
+        return
+    loop = asyncio.get_running_loop()
+    _scheduler_task = loop.create_task(_run_loop())
+    logger.info("Tor detection scheduler started (interval=%ds)", SCAN_INTERVAL)
+    print(f"[TOR] Scheduler started: interval={SCAN_INTERVAL}s", flush=True)
+
+
+def stop_scheduler():
+    """停止后台调度器。在 FastAPI shutdown 中调用。"""
+    global _scheduler_task
+    if _scheduler_task and not _scheduler_task.done():
+        _scheduler_task.cancel()
+        logger.info("Tor detection scheduler stopped")

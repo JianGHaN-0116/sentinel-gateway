@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -i https://mirrors.tuna.tsinghua.edu.cn/pypi/web/
     clickhouse-driver clickhouse-sqlalchemy redis pydantic pydantic-settings \
     python-jose[cryptography] "passlib[bcrypt]" "bcrypt<4.1" python-multipart httpx \
     cryptography aiofiles jinja2 openai structlog orjson \
-    pandas numpy"<2.0" scikit-learn joblib && \
+    pandas numpy"<2.0" scikit-learn joblib scapy && \
     pip install --no-cache-dir torch==2.0.1 --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir \
     torch-scatter torch-sparse torch-cluster torch-spline-conv \

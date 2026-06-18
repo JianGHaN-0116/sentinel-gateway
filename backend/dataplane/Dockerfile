@@ -37,6 +37,9 @@ RUN apk add --no-cache libbpf ca-certificates && \
 COPY --from=builder /sentinel-dataplane /usr/local/bin/sentinel-dataplane
 COPY --from=builder /src/capture/xdp_prog.o /var/lib/sentinel/xdp_prog.o
 
+# Create Tor pcap output directory with correct permissions
+RUN mkdir -p /var/lib/sentinel/tor_captures && chown sentinel:sentinel /var/lib/sentinel/tor_captures
+
 # Grant CAP_NET_RAW to the binary so the non-root sentinel user can create AF_PACKET sockets
 RUN apk add --no-cache libcap && setcap cap_net_raw+ep /usr/local/bin/sentinel-dataplane
 
