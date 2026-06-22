@@ -35,8 +35,9 @@ async def get_pg_async_engine():
             pool_size=settings.postgresql.pool_size,
             max_overflow=settings.postgresql.max_overflow,
             pool_recycle=settings.postgresql.pool_recycle,
-            echo=settings.postgresql.echo,
+            pool_timeout=settings.postgresql.pool_timeout,
             pool_pre_ping=True,
+            echo=settings.postgresql.echo,
         )
     return _pg_async_engine
 
@@ -48,13 +49,15 @@ async def get_pg_async_session() -> AsyncGenerator[AsyncSession, None]:
         _pg_async_sessionmaker = async_sessionmaker(
             engine, class_=AsyncSession, expire_on_commit=False
         )
-    async with _pg_async_sessionmaker() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    session = _pg_async_sessionmaker()
+    try:
+        yield session
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+    finally:
+        await session.close()
 
 
 # ─── PostgreSQL sync engine (for Alembic) ──────────────────────────────
@@ -106,5 +109,9 @@ CHBase = declarative_base()
 # ─── Dependency injection shortcut ─────────────────────────────────────
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    async for session in get_pg_async_session():
-        yield session
+    gen = get_pg_async_session()
+    try:
+        async for session in gen:
+            yield session
+    finally:
+        await gen.aclose()

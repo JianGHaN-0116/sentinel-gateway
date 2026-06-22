@@ -13,6 +13,10 @@ services:
       POSTGRES_USER: sentinel
       POSTGRES_PASSWORD: ${SENTINEL_PG_PASSWORD:-sentinel}
       POSTGRES_DB: sentinel_gateway
+    command: >
+      postgres
+      -c idle_in_transaction_session_timeout=60000
+      -c idle_session_timeout=300000
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./database/postgresql/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro

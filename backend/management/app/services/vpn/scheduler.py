@@ -14,7 +14,7 @@ from app.services.vpn import run_vpn_detection_batch, DEFAULT_THRESHOLD
 logger = logging.getLogger(__name__)
 
 # 检测间隔 (秒) — FlowMiner 图级检测需要足够的窗口积累
-DETECTION_INTERVAL = 30
+DETECTION_INTERVAL = 60
 # 向后查看窗口 (分钟) — 至少 3 分钟以确保有效 flow 积累
 LOOKBACK_MINUTES = 5
 

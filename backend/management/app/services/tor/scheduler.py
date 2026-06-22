@@ -12,13 +12,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import warnings
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 # 调度间隔 (秒) — 每 15 秒扫描一次新 pcap 文件
-SCAN_INTERVAL = 15
+SCAN_INTERVAL = 30
 
 _scheduler_task: Optional[asyncio.Task] = None
 
@@ -88,7 +89,14 @@ async def _run_loop():
             if new_files:
                 print(f"[TOR] Found {len(new_files)} new pcap file(s)", flush=True)
 
+                processed_count = 0
                 for pcap_path in new_files:
+                    # Skip files older than 2 hours — stale backlog is not worth
+                    # burning CPU on; the dataplane will keep generating fresh ones.
+                    age_s = time.time() - os.path.getmtime(pcap_path)
+                    if age_s > 7200:
+                        continue
+
                     try:
                         result = await _asyncio.to_thread(_detect_and_store, pcap_path)
                         if result:
@@ -100,6 +108,10 @@ async def _run_loop():
                                 f"elapsed={result.get('elapsed_ms', 0):.0f}ms",
                                 flush=True,
                             )
+                        processed_count += 1
+                        # Brief pause between files so the CPU doesn't saturate
+                        if processed_count % 3 == 0:
+                            await asyncio.sleep(1)
                     except Exception:
                         logger.exception("Tor detection failed for %s", pcap_path)
 

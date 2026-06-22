@@ -18,37 +18,53 @@ from app.core.database import get_pg_async_engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    # Startup: initialize database connections and VPN detection scheduler
+    # Startup: initialize database connections and singleton schedulers
     settings = get_settings()
     await get_pg_async_engine()
 
-    # Start VPN detection background scheduler
+    _owns_lock = False
     try:
-        from app.services.vpn.scheduler import start_scheduler
-        start_scheduler()
+        from app.core.worker_lock import try_acquire_worker_lock
+        _owns_lock = try_acquire_worker_lock("sentinel-scheduler")
     except Exception:
-        import logging
-        logging.getLogger(__name__).warning("VPN detection scheduler failed to start")
+        pass
 
-    # Start Tor detection background scheduler
-    try:
-        from app.services.tor.scheduler import start_scheduler as start_tor_scheduler
-        start_tor_scheduler()
-    except Exception:
+    if _owns_lock:
         import logging
-        logging.getLogger(__name__).warning("Tor detection scheduler failed to start")
+        _log = logging.getLogger(__name__)
+        _log.info("Worker acquired singleton lock — starting background schedulers")
+
+        # Start VPN detection background scheduler
+        try:
+            from app.services.vpn.scheduler import start_scheduler
+            start_scheduler()
+        except Exception:
+            _log.warning("VPN detection scheduler failed to start")
+
+        # Start Tor detection background scheduler
+        try:
+            from app.services.tor.scheduler import start_scheduler as start_tor_scheduler
+            start_tor_scheduler()
+        except Exception:
+            _log.warning("Tor detection scheduler failed to start")
 
     yield
 
-    # Shutdown: stop scheduler, clean up connections
+    # Shutdown: stop schedulers (only if we own the lock), clean up connections
+    if _owns_lock:
+        try:
+            from app.services.vpn.scheduler import stop_scheduler
+            stop_scheduler()
+        except Exception:
+            pass
+        try:
+            from app.services.tor.scheduler import stop_scheduler as stop_tor_scheduler
+            stop_tor_scheduler()
+        except Exception:
+            pass
     try:
-        from app.services.vpn.scheduler import stop_scheduler
-        stop_scheduler()
-    except Exception:
-        pass
-    try:
-        from app.services.tor.scheduler import stop_scheduler as stop_tor_scheduler
-        stop_tor_scheduler()
+        from app.core.worker_lock import release_worker_lock
+        release_worker_lock()
     except Exception:
         pass
     engine = await get_pg_async_engine()

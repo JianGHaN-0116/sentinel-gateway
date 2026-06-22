@@ -6,7 +6,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || '/api'
 
 const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE,
-  timeout: 30000,
+  timeout: 130000,  // 130s — slightly above nginx proxy_read_timeout (120s) so nginx returns a proper error before client timeout
   headers: { 'Content-Type': 'application/json' },
 })
 
@@ -57,7 +57,11 @@ apiClient.interceptors.response.use(
       }
       ElMessage.error(message)
     } else {
-      ElMessage.error('Network error — unable to reach server')
+      if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
+        ElMessage.error('请求超时，请稍后重试')
+      } else {
+        ElMessage.error('网络错误 — 无法连接到服务器')
+      }
     }
     return Promise.reject(error)
   },

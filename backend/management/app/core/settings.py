@@ -22,7 +22,8 @@ class PostgreSQLSettings(BaseSettings):
     database: str = Field(default="sentinel_gateway")
     pool_size: int = Field(default=20, ge=5, le=100)
     max_overflow: int = Field(default=10, ge=0, le=50)
-    pool_recycle: int = Field(default=3600)
+    pool_recycle: int = Field(default=1800)    # 30 min — recycle before PG kills
+    pool_timeout: int = Field(default=30, ge=5, le=120)  # Wait up to 30s for a connection
     echo: bool = Field(default=False)
 
     @property
