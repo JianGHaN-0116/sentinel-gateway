@@ -253,6 +253,11 @@ func (t *Table) Stats() (active int64, total uint64) {
 	return t.activeFlows.Load(), t.totalFlows.Load()
 }
 
+// ActiveFlowCount returns the number of currently active flows.
+func (t *Table) ActiveFlowCount() int {
+	return int(t.activeFlows.Load())
+}
+
 // updateLastSeen is a hot-path optimization to avoid atomic allocations.
 func (f *FlowRecord) updateLastSeen() {
 	f.LastSeen.Store(time.Now())

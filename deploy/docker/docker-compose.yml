@@ -44,6 +44,7 @@ services:
       - ch_data:/var/lib/clickhouse
       - ch_logs:/var/log/clickhouse-server
       - ./database/clickhouse/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./deploy/configs/clickhouse/users.d:/etc/clickhouse-server/users.d
     ports:
       - "127.0.0.1:8123:8123"   # HTTP interface
       - "127.0.0.1:9000:9000"   # Native interface

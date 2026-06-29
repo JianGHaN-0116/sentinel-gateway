@@ -48,6 +48,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception:
             _log.warning("Tor detection scheduler failed to start")
 
+        # Start cleanup background scheduler
+        try:
+            from app.services.cleanup import start_scheduler as start_cleanup_scheduler
+            start_cleanup_scheduler()
+        except Exception:
+            _log.warning("Cleanup scheduler failed to start")
+
     yield
 
     # Shutdown: stop schedulers (only if we own the lock), clean up connections
@@ -60,6 +67,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         try:
             from app.services.tor.scheduler import stop_scheduler as stop_tor_scheduler
             stop_tor_scheduler()
+        except Exception:
+            pass
+        try:
+            from app.services.cleanup import stop_scheduler as stop_cleanup_scheduler
+            stop_cleanup_scheduler()
         except Exception:
             pass
     try:

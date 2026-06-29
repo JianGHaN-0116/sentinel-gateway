@@ -18,8 +18,17 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# 调度间隔 (秒) — 每 15 秒扫描一次新 pcap 文件
+# 调度间隔 (秒) — 每 30 秒扫描一次新 pcap 文件
 SCAN_INTERVAL = 30
+
+# 每个周期最多处理秒数 — 防止 CPU 长时间满载
+MAX_CYCLE_SECONDS = 25
+
+# 每个周期最多处理文件数 — 防止积压文件一次耗尽 CPU
+MAX_FILES_PER_CYCLE = 10
+
+# 文件间最小间隔 (秒) — 给 CPU 喘息时间
+INTER_FILE_DELAY = 0.5
 
 _scheduler_task: Optional[asyncio.Task] = None
 
@@ -89,8 +98,19 @@ async def _run_loop():
             if new_files:
                 print(f"[TOR] Found {len(new_files)} new pcap file(s)", flush=True)
 
+                cycle_start = time.time()
                 processed_count = 0
                 for pcap_path in new_files:
+                    # Per-cycle time budget: stop if we've spent too long
+                    if time.time() - cycle_start > MAX_CYCLE_SECONDS:
+                        print(f"[TOR] Cycle time budget exhausted after {processed_count} file(s)", flush=True)
+                        break
+
+                    # Per-cycle file cap: stop if we've processed enough
+                    if processed_count >= MAX_FILES_PER_CYCLE:
+                        print(f"[TOR] Cycle file cap reached ({MAX_FILES_PER_CYCLE})", flush=True)
+                        break
+
                     # Skip files older than 2 hours — stale backlog is not worth
                     # burning CPU on; the dataplane will keep generating fresh ones.
                     age_s = time.time() - os.path.getmtime(pcap_path)
@@ -109,9 +129,8 @@ async def _run_loop():
                                 flush=True,
                             )
                         processed_count += 1
-                        # Brief pause between files so the CPU doesn't saturate
-                        if processed_count % 3 == 0:
-                            await asyncio.sleep(1)
+                        # Pause between files so the CPU doesn't saturate
+                        await asyncio.sleep(INTER_FILE_DELAY)
                     except Exception:
                         logger.exception("Tor detection failed for %s", pcap_path)
 
@@ -181,18 +200,47 @@ def _store_results(pcap_path: str, result: dict) -> None:
         logger.exception("Failed to store tor detection results to ClickHouse")
 
 
-def _cleanup_old_pcaps(pcap_dir: str, keep: int = 200) -> None:
-    """清理旧的 pcap 文件，保留最近 N 个。"""
+def _cleanup_old_pcaps(pcap_dir: str, keep: int = 200, max_size_gb: float = 25.0) -> None:
+    """清理旧的 pcap 文件：保留最近 N 个，且总大小不超过 max_size_gb GB。"""
     try:
         pcap_files = sorted(
-            [f for f in os.listdir(pcap_dir) if f.endswith((".pcap", ".pcapng"))],
-            key=lambda f: os.path.getmtime(os.path.join(pcap_dir, f)),
+            [os.path.join(pcap_dir, f) for f in os.listdir(pcap_dir)
+             if f.endswith((".pcap", ".pcapng"))],
+            key=lambda p: os.path.getmtime(p),
         )
-        to_remove = pcap_files[:-keep] if len(pcap_files) > keep else []
-        for f in to_remove:
-            os.remove(os.path.join(pcap_dir, f))
-        if to_remove:
-            logger.info("Cleaned up %d old pcap file(s)", len(to_remove))
+        if not pcap_files:
+            return
+
+        # 计算总大小
+        sizes = []
+        for fp in pcap_files:
+            try:
+                sizes.append(os.path.getsize(fp))
+            except OSError:
+                sizes.append(0)
+
+        total_size = sum(sizes)
+        max_bytes = int(max_size_gb * 1024 * 1024 * 1024)
+        min_keep = min(20, len(pcap_files))  # 至少保留 20 个，除非总数更少
+
+        # 从最旧的开始删，直到满足数量和大小要求
+        removed = 0
+        for i, fp in enumerate(pcap_files):
+            remaining_count = len(pcap_files) - removed
+            remaining_size = total_size
+            if remaining_count <= keep and remaining_size <= max_bytes:
+                break
+            if remaining_count <= min_keep:
+                break  # 不能删得太少
+            try:
+                os.remove(fp)
+                total_size -= sizes[i]
+                removed += 1
+            except OSError:
+                pass
+
+        if removed:
+            logger.info("Cleaned up %d old pcap file(s)", removed)
     except Exception:
         logger.exception("Failed to clean up old pcap files")
 

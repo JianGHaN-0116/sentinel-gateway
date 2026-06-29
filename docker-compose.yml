@@ -46,6 +46,7 @@ services:
       - ./database/clickhouse/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
       - ./database/clickhouse/002_vpn.sql:/docker-entrypoint-initdb.d/002_vpn.sql:ro
       - ./database/clickhouse/003_tor.sql:/docker-entrypoint-initdb.d/003_tor.sql:ro
+      - ./deploy/configs/clickhouse/users.d:/etc/clickhouse-server/users.d
     ports:
       - "127.0.0.1:8123:8123"
       - "127.0.0.1:9000:9000"

@@ -78,10 +78,12 @@ async def get_dashboard_metrics(
             ))
             metrics.active_devices = result.scalar() or 0
 
-            # Current throughput (last 15 seconds, bytes -> Mbps)
+            # Current throughput — read from system_metrics (same data source as nload:
+            # /sys/class/net/<iface>/statistics/rx_bytes and tx_bytes, collected every 1s).
             result = conn.execute(text(
-                "SELECT sum(bytes_up + bytes_down) * 8 / 5.0 / 1000000 "
-                "FROM flow_logs WHERE timestamp >= now() - INTERVAL 5 SECOND"
+                "SELECT throughput_mbps FROM system_metrics "
+                "WHERE timestamp >= now() - INTERVAL 5 SECOND "
+                "ORDER BY timestamp DESC LIMIT 1"
             ))
             throughput = result.scalar()
             metrics.current_throughput_mbps = float(throughput) if throughput else 0.0
@@ -254,9 +256,9 @@ async def get_traffic_trend(
             result = conn.execute(text(f"""
                 SELECT
                     {bucket} AS bucket_time,
-                    sum(bytes_up + bytes_down) AS total_bytes,
-                    count() AS flows
-                FROM flow_logs
+                    sum(network_rx_bytes + network_tx_bytes) AS total_bytes,
+                    max(active_flows) AS flows
+                FROM system_metrics
                 WHERE timestamp >= now() - INTERVAL :duration SECOND
                 GROUP BY bucket_time
                 ORDER BY bucket_time

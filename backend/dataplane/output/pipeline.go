@@ -5,6 +5,9 @@ package output
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,9 +33,23 @@ type Pipeline struct {
 	metricsBuf   chan *MetricEntry
 	appIdentBuf  chan *AppIdentificationEntry
 
+	// Network bandwidth tracking (reads /sys/class/net/<iface>/statistics)
+	networkIface   string
+	prevRxBytes    uint64
+	prevTxBytes    uint64
+	prevMetricTime time.Time
+
+	// Flow table reference for active flow count
+	flowTable FlowTableProvider
+
 	wg          sync.WaitGroup
 	ctx         context.Context
 	cancel      context.CancelFunc
+}
+
+// FlowTableProvider provides access to flow table stats (avoid circular imports).
+type FlowTableProvider interface {
+	ActiveFlowCount() int
 }
 
 // FlowLogEntry for ClickHouse flow_logs table.
@@ -225,6 +242,14 @@ func (p *Pipeline) Stop() {
 	log.Info().Msg("output pipeline stopped")
 }
 
+// SetNetworkInterface configures the interface for bandwidth monitoring via sysfs.
+// iface is typically the LAN interface in bridge mode or mirror interface in mirror mode.
+// flowTable is used to report active flow count alongside bandwidth metrics.
+func (p *Pipeline) SetNetworkInterface(iface string, flowTable FlowTableProvider) {
+	p.networkIface = iface
+	p.flowTable = flowTable
+}
+
 // PushFlowEvent enqueues a flow log for async writing.
 func (p *Pipeline) PushFlowEvent(entry *FlowLogEntry) {
 	select {
@@ -378,7 +403,11 @@ func (p *Pipeline) flushDLP(batch []*dlp.DLPHit) {
 
 func (p *Pipeline) metricsCollector() {
 	defer p.wg.Done()
-	ticker := time.NewTicker(10 * time.Second)
+
+	// Read network bandwidth from /sys/class/net/<iface>/statistics every second.
+	// This mirrors what nload does — reading rx_bytes/tx_bytes directly from the kernel.
+	interval := 1 * time.Second
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -386,10 +415,99 @@ func (p *Pipeline) metricsCollector() {
 		case <-p.ctx.Done():
 			return
 		case <-ticker.C:
-			// Collect and write system metrics
-			// In production: read from /proc, runtime.MemStats, etc.
+			p.collectAndWriteMetrics(interval)
 		}
 	}
+}
+
+func (p *Pipeline) collectAndWriteMetrics(interval time.Duration) {
+	if p.networkIface == "" || p.chConn == nil {
+		return
+	}
+
+	now := time.Now()
+
+	// Read current rx/tx bytes from sysfs (same data source as nload / /proc/net/dev).
+	rxPath := "/sys/class/net/" + p.networkIface + "/statistics/rx_bytes"
+	txPath := "/sys/class/net/" + p.networkIface + "/statistics/tx_bytes"
+
+	rxBytes, err := readUint64FromFile(rxPath)
+	if err != nil {
+		log.Debug().Err(err).Str("iface", p.networkIface).Msg("failed to read rx_bytes")
+		return
+	}
+	txBytes, err := readUint64FromFile(txPath)
+	if err != nil {
+		log.Debug().Err(err).Str("iface", p.networkIface).Msg("failed to read tx_bytes")
+		return
+	}
+
+	// Compute delta bandwidth since last reading.
+	var throughputMbps float32
+	var deltaRx, deltaTx uint64
+
+	if p.prevMetricTime.IsZero() {
+		// First reading — store baseline, don't emit yet.
+		p.prevRxBytes = rxBytes
+		p.prevTxBytes = txBytes
+		p.prevMetricTime = now
+		return
+	}
+
+	elapsed := now.Sub(p.prevMetricTime).Seconds()
+	if elapsed <= 0 {
+		return
+	}
+
+	// Handle counter wrap (unlikely at 64-bit but safe).
+	if rxBytes >= p.prevRxBytes {
+		deltaRx = rxBytes - p.prevRxBytes
+	}
+	if txBytes >= p.prevTxBytes {
+		deltaTx = txBytes - p.prevTxBytes
+	}
+
+	// throughput in Mbps: (delta_bytes * 8 bits/byte) / elapsed_seconds / 1,000,000
+	totalBits := (deltaRx + deltaTx) * 8
+	throughputMbps = float32(float64(totalBits) / elapsed / 1_000_000)
+
+	// Update previous values for next delta.
+	p.prevRxBytes = rxBytes
+	p.prevTxBytes = txBytes
+	p.prevMetricTime = now
+
+	// Count active flows if flow table is available.
+	var activeFlows uint32
+	if p.flowTable != nil {
+		activeFlows = uint32(p.flowTable.ActiveFlowCount())
+	}
+
+	// Write to ClickHouse system_metrics.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err = p.chConn.Exec(ctx, `
+		INSERT INTO sentinel_events.system_metrics
+		(timestamp, cpu_percent, memory_used_bytes, memory_total_bytes,
+		 network_rx_bytes, network_tx_bytes, throughput_mbps,
+		 active_flows, packets_dropped, policy_cache_hits, policy_cache_misses)
+		VALUES (?, 0, 0, 0, ?, ?, ?, ?, 0, 0, 0)
+	`, now, deltaRx, deltaTx, throughputMbps, activeFlows)
+
+	if err != nil {
+		log.Debug().Err(err).Msg("failed to write system_metrics")
+	}
+}
+
+// readUint64FromFile reads a uint64 value from a single-line file in /sys or /proc.
+func readUint64FromFile(path string) (uint64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	// Trim trailing newline and parse.
+	s := strings.TrimSpace(string(data))
+	return strconv.ParseUint(s, 10, 64)
 }
 
 // appIdentWriter writes application identification logs to ClickHouse.

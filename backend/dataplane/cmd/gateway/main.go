@@ -178,6 +178,15 @@ func main() {
 		// Update pipeline direction filter with the real deployment mode.
 		pipeline.SetDeploymentMode(cfg.DeploymentMode)
 
+		// Configure bandwidth monitoring interface for system_metrics.
+		// Uses the same interface as the capture engine:
+		// mirror_interface first (mirror mode), then lan_interface (bridge/router mode).
+		netIface := cfg.Capture.MirrorInterface
+		if netIface == "" {
+			netIface = cfg.Capture.LANInterface
+		}
+		outputPipeline.SetNetworkInterface(netIface, flowTable)
+
 		log.Info().
 			Str("deployment_mode", cfg.DeploymentMode).
 			Str("capture_mode", cfg.Capture.Mode).

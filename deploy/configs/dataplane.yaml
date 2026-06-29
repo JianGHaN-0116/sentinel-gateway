@@ -46,9 +46,9 @@ risk:
 
 output:
   batch_size: 50000           # Records per ClickHouse batch write
-  flush_interval: "1s"        # Maximum time between batch flushes
-  buffer_size: 1000000        # Channel buffer capacity
-  workers: 4                  # Output writer goroutines
+  flush_interval: "5s"        # Maximum time between batch flushes
+  buffer_size: 5000000        # Channel buffer capacity
+  workers: 2                  # Output writer goroutines
 
 performance:
   cpu_bind: true              # Pin goroutines to specific CPUs

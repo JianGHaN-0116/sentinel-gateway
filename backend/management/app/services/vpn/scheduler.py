@@ -1,22 +1,25 @@
 """
 VPN 检测后台调度器 — FlowMiner GNN 版本
 
-在 management app 启动时自动注册，每 30 秒运行一次批量检测。
+在 management app 启动时自动注册，每 120 秒运行一次批量检测。
 与旧版区别：FlowMiner 需要 3-5 分钟的窗口积累 flow 才能有效构图。
+
+检测间隔可通过环境变量 SENTINEL_VPN_DETECTION_INTERVAL 配置（默认 120s）。
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 from app.services.vpn import run_vpn_detection_batch, DEFAULT_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
 # 检测间隔 (秒) — FlowMiner 图级检测需要足够的窗口积累
-DETECTION_INTERVAL = 60
+DETECTION_INTERVAL = int(os.environ.get("SENTINEL_VPN_DETECTION_INTERVAL", 120))
 # 向后查看窗口 (分钟) — 至少 3 分钟以确保有效 flow 积累
-LOOKBACK_MINUTES = 5
+LOOKBACK_MINUTES = int(os.environ.get("SENTINEL_VPN_LOOKBACK_MINUTES", 3))
 
 _scheduler_task: asyncio.Task | None = None
 
@@ -25,8 +28,8 @@ async def _run_loop():
     """后台循环：每 DETECTION_INTERVAL 秒运行一次 VPN 批量检测"""
     import asyncio as _asyncio
 
-    # 首次延迟 10 秒，避免阻塞 startup（FlowMiner 模型加载约 2 秒）
-    await _asyncio.sleep(10)
+    # 首次延迟 30 秒，避免阻塞 startup 且让系统先稳定
+    await _asyncio.sleep(30)
 
     while True:
         try:
